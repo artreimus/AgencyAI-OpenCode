@@ -1,6 +1,9 @@
 name: AgencyAI runtime
 
 on:
+  push:
+    branches:
+      - agencyai-*
   pull_request:
   workflow_dispatch:
 
