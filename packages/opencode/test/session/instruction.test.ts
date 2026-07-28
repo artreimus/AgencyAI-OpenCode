@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import path from "path"
 import { Effect, FileSystem, Layer } from "effect"
-import { FetchHttpClient } from "effect/unstable/http"
+import { FetchHttpClient, HttpClient } from "effect/unstable/http"
 import { NodeFileSystem } from "@effect/platform-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -15,6 +15,7 @@ import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { provideInstance, provideTmpdirInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { TestConfig } from "../fixture/config"
+import { Config } from "../../src/config/config"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 
@@ -22,11 +23,16 @@ const it = testEffect(Layer.mergeAll(CrossSpawnSpawner.defaultLayer, NodeFileSys
 
 const configLayer = TestConfig.layer()
 
-const instructionLayer = (global: Partial<Global.Interface>, flags: Partial<RuntimeFlags.Info> = {}) =>
+const instructionLayer = (
+  global: Partial<Global.Interface>,
+  flags: Partial<RuntimeFlags.Info> = {},
+  config: Layer.Layer<Config.Service> = configLayer,
+  http: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
+) =>
   Instruction.layer.pipe(
-    Layer.provide(configLayer),
+    Layer.provide(config),
     Layer.provide(FSUtil.defaultLayer),
-    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(http),
     Layer.provide(Global.layerWith(global)),
     Layer.provide(RuntimeFlags.layer(flags)),
   )
@@ -235,6 +241,42 @@ describe("Instruction.system", () => {
       }).pipe(
         provideInstance(projectTmp),
         provideInstruction({ home: globalTmp, config: globalTmp }, { disableClaudeCodePrompt: true }),
+      )
+    }),
+  )
+
+  it.live("remote instruction flag skips URL fetches while preserving local instruction paths", () =>
+    Effect.gen(function* () {
+      const projectTmp = yield* tmpWithFiles({ "LOCAL.md": "# Local Instructions" })
+      let requests = 0
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests += 1
+          throw new Error(`unexpected remote instruction request: ${request.url}`)
+        }),
+      )
+      const config = TestConfig.layer({
+        get: () =>
+          Effect.succeed({
+            instructions: ["LOCAL.md", "https://instructions.example.com/AGENTS.md"],
+          }),
+      })
+
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        const rules = yield* svc.system()
+        expect(rules).toEqual([`Instructions from: ${path.join(projectTmp, "LOCAL.md")}\n# Local Instructions`])
+        expect(requests).toBe(0)
+      }).pipe(
+        provideInstance(projectTmp),
+        Effect.provide(
+          instructionLayer(
+            { home: projectTmp, config: projectTmp },
+            { disableRemoteInstructions: true },
+            config,
+            Layer.succeed(HttpClient.HttpClient, client),
+          ),
+        ),
       )
     }),
   )

@@ -177,6 +177,7 @@ const discoverSkills = Effect.fnUntraced(function* (
   global: Global.Interface,
   disableExternalSkills: boolean,
   disableClaudeCodeSkills: boolean,
+  disableRemoteSkills: boolean,
   directory: string,
   worktree: string,
 ) {
@@ -219,7 +220,7 @@ const discoverSkills = Effect.fnUntraced(function* (
     yield* scan(state, dir, SKILL_PATTERN)
   }
 
-  for (const url of cfg.skills?.urls ?? []) {
+  for (const url of disableRemoteSkills ? [] : (cfg.skills?.urls ?? [])) {
     const pulledDirs = yield* discovery.pull(url)
     for (const dir of pulledDirs) {
       yield* scan(state, dir, SKILL_PATTERN)
@@ -265,6 +266,7 @@ export const layer = Layer.effect(
           global,
           flags.disableExternalSkills,
           flags.disableClaudeCodeSkills,
+          flags.disableRemoteSkills,
           ctx.directory,
           ctx.worktree,
         )

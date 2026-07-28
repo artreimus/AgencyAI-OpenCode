@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "url"
 import { Config } from "../../config"
 import { FSUtil } from "../../fs-util"
 import { Location } from "../../location"
+import { assertTrustedPluginSpec, loadTrustedPluginAllowlist } from "../../local-runtime-policy"
 import { Npm } from "../../npm"
 import { define } from "../../plugin/internal"
 import { PluginPromise } from "../../plugin/promise"
@@ -36,6 +37,7 @@ export const Plugin = define({
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
     const npm = yield* Npm.Service
+    const trustedPlugins = yield* Effect.promise(() => loadTrustedPluginAllowlist())
     yield* Effect.gen(function* () {
       const configured: { package: string; options?: Record<string, any> }[] = []
 
@@ -44,13 +46,16 @@ export const Plugin = define({
           const directory = entry.path ? path.dirname(entry.path) : location.directory
           for (const item of entry.info.plugins ?? []) {
             const ref = typeof item === "string" ? { package: item } : item
-            const packageName = (() => {
-              if (ref.package.startsWith("file://")) return fileURLToPath(ref.package)
-              if (ref.package.startsWith("./") || ref.package.startsWith("../")) {
-                return path.resolve(directory, ref.package)
-              }
-              return ref.package
-            })()
+            const packageName =
+              trustedPlugins !== null
+                ? ref.package
+                : (() => {
+                    if (ref.package.startsWith("file://")) return fileURLToPath(ref.package)
+                    if (ref.package.startsWith("./") || ref.package.startsWith("../")) {
+                      return path.resolve(directory, ref.package)
+                    }
+                    return ref.package
+                  })()
             configured.push({ package: packageName, options: ref.options })
           }
         }
@@ -72,11 +77,16 @@ export const Plugin = define({
 
       for (const ref of configured) {
         yield* Effect.gen(function* () {
-          const entrypoint = path.isAbsolute(ref.package)
-            ? pathToFileURL(ref.package).href
-            : (yield* npm.add(ref.package)).entrypoint
+          const trustedPath = yield* Effect.promise(() => assertTrustedPluginSpec(ref.package, trustedPlugins))
+          const entrypoint =
+            trustedPlugins !== null
+              ? pathToFileURL(trustedPath!).href
+              : path.isAbsolute(ref.package)
+                ? pathToFileURL(ref.package).href
+                : (yield* npm.add(ref.package)).entrypoint
           if (!entrypoint) return
 
+          yield* Effect.promise(() => assertTrustedPluginSpec(ref.package, trustedPlugins))
           const mod = yield* Effect.promise(() => import(entrypoint))
           const value = (yield* Schema.decodeUnknownEffect(PluginModule)(mod)).default
           const plugin = "effect" in value ? value : PluginPromise.fromPromise(value)

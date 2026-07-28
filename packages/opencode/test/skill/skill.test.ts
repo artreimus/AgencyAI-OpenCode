@@ -44,6 +44,32 @@ const itWithoutExternalSkills = testEffect(
     testInstanceStoreLayer,
   ),
 )
+const remoteSkillDiscoverySeen = { pulls: 0 }
+const itWithoutRemoteSkills = testEffect(
+  Layer.mergeAll(
+    Skill.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          Discovery.Service,
+          Discovery.Service.of({
+            pull: () =>
+              Effect.sync(() => {
+                remoteSkillDiscoverySeen.pulls += 1
+                return []
+              }),
+          }),
+        ),
+      ),
+      Layer.provide(Config.defaultLayer),
+      Layer.provide(EventV2Bridge.defaultLayer),
+      Layer.provide(FSUtil.defaultLayer),
+      Layer.provide(Global.layer),
+      Layer.provide(RuntimeFlags.layer({ disableExternalSkills: true, disableRemoteSkills: true })),
+    ),
+    node,
+    testInstanceStoreLayer,
+  ),
+)
 
 async function createGlobalSkill(homeDir: string) {
   const skillDir = path.join(homeDir, ".claude", "skills", "global-test-skill")
@@ -510,6 +536,40 @@ description: A skill in the .opencode/skill directory.
           expect(list.map((s) => s.name)).toEqual(["opencode-skill"])
         }),
       { git: true },
+    ),
+  )
+
+  itWithoutRemoteSkills.live("skips remote skill URLs while preserving local OpenCode skills", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          remoteSkillDiscoverySeen.pulls = 0
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(dir, ".opencode", "skill", "local-skill", "SKILL.md"),
+              `---
+name: local-skill
+description: A local skill retained when remote skills are disabled.
+---
+
+# Local Skill
+`,
+            ),
+          )
+
+          const skill = yield* Skill.Service
+          const list = (yield* skill.all()).filter((item) => item.location !== "<built-in>")
+          expect(list.map((item) => item.name)).toEqual(["local-skill"])
+          expect(remoteSkillDiscoverySeen.pulls).toBe(0)
+        }),
+      {
+        git: true,
+        config: {
+          skills: {
+            urls: ["https://skills.example.com/"],
+          },
+        },
+      },
     ),
   )
 

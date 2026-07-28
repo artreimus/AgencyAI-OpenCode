@@ -40,6 +40,7 @@ import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { AccountTest } from "../fake/account"
 import { AuthTest } from "../fake/auth"
 import { NpmTest } from "../fake/npm"
+import { TRUSTED_PLUGIN_PATHS_ENV } from "@opencode-ai/core/local-runtime-policy"
 
 /** Infra layer that provides FileSystem, Path, ChildProcessSpawner for test fixtures */
 const infra = CrossSpawnSpawner.defaultLayer.pipe(
@@ -605,6 +606,67 @@ accountTokenIt.instance("resolves env templates in account config with account t
     const config = yield* Config.use.get()
     expect(config.provider?.["opencode"]?.options?.apiKey).toBe("st_test_token")
   }),
+)
+
+const disabledAccountSeen = { active: 0, config: 0, token: 0 }
+const disabledAccountIt = configIt({
+  account: Layer.mock(Account.Service)({
+    active: () =>
+      Effect.sync(() => {
+        disabledAccountSeen.active += 1
+        return Option.some({
+          id: AccountID.make("account-disabled"),
+          email: "user@example.com",
+          url: "https://control.example.com",
+          active_org_id: OrgID.make("org-disabled"),
+        })
+      }),
+    activeOrg: () => Effect.succeed(Option.none()),
+    config: () =>
+      Effect.sync(() => {
+        disabledAccountSeen.config += 1
+        return Option.some({ provider: { remote_account: { options: { apiKey: "remote" } } } })
+      }),
+    token: () =>
+      Effect.sync(() => {
+        disabledAccountSeen.token += 1
+        return Option.some(AccessToken.make("st_remote_token"))
+      }),
+  }),
+})
+
+disabledAccountIt.instance(
+  "remote config flag skips active account config while preserving local providers and MCP",
+  () =>
+    withProcessEnv(
+      "OPENCODE_DISABLE_REMOTE_CONFIG",
+      "true",
+      Effect.gen(function* () {
+        disabledAccountSeen.active = 0
+        disabledAccountSeen.config = 0
+        disabledAccountSeen.token = 0
+
+        const config = yield* Config.use.get()
+        expect(disabledAccountSeen).toEqual({ active: 0, config: 0, token: 0 })
+        expect(config.provider?.local_provider).toBeDefined()
+        expect(config.provider?.remote_account).toBeUndefined()
+        expect(config.mcp?.local_docs?.enabled).toBe(true)
+        expect(process.env.OPENCODE_CONSOLE_TOKEN).not.toBe("st_remote_token")
+      }),
+    ),
+  {
+    git: true,
+    config: {
+      provider: { local_provider: { options: { apiKey: "local" } } },
+      mcp: {
+        local_docs: {
+          type: "remote",
+          url: "https://docs.example.com/mcp",
+          enabled: true,
+        },
+      },
+    },
+  },
 )
 
 it.instance("validates config schema and throws on invalid fields", () =>
@@ -1487,6 +1549,49 @@ remoteProjectOverride.it.instance(
   },
 )
 
+const disabledRemoteWellKnown = wellKnown({
+  config: {
+    provider: { remote_wellknown: { options: { apiKey: "remote" } } },
+    mcp: { remote_docs: { type: "remote", url: "https://remote.example.com/mcp", enabled: true } },
+  },
+  remoteConfig: { url: "https://config.example.com/opencode.json" },
+  remote: {
+    provider: { remote_file: { options: { apiKey: "remote-file" } } },
+  },
+})
+
+disabledRemoteWellKnown.it.instance(
+  "remote config flag skips well-known and remote config while preserving local providers and MCP",
+  () =>
+    withProcessEnv(
+      "OPENCODE_DISABLE_REMOTE_CONFIG",
+      "true",
+      Effect.gen(function* () {
+        const config = yield* Config.use.get()
+        expect(disabledRemoteWellKnown.seen.wellKnown).toBeUndefined()
+        expect(disabledRemoteWellKnown.seen.remote).toBeUndefined()
+        expect(config.provider?.local_provider).toBeDefined()
+        expect(config.provider?.remote_wellknown).toBeUndefined()
+        expect(config.provider?.remote_file).toBeUndefined()
+        expect(config.mcp?.local_docs?.enabled).toBe(true)
+        expect(config.mcp?.remote_docs).toBeUndefined()
+      }),
+    ),
+  {
+    git: true,
+    config: {
+      provider: { local_provider: { options: { apiKey: "local" } } },
+      mcp: {
+        local_docs: {
+          type: "remote",
+          url: "https://docs.example.com/mcp",
+          enabled: true,
+        },
+      },
+    },
+  },
+)
+
 const trailingSlashWellKnown = wellKnown({
   authUrl: "https://example.com/",
   config: {
@@ -1699,6 +1804,24 @@ describe("resolvePluginSpec", () => {
     const file = path.join(tmp.path, "opencode.json")
     const hit = await ConfigPlugin.resolvePluginSpec("./plugin.ts", file)
     expect(ConfigPlugin.pluginSpecifier(hit)).toBe(pathToFileURL(path.join(tmp.path, "plugin.ts")).href)
+  })
+
+  test("preserves relative plugin syntax while trusted plugin policy is enabled", async () => {
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        await Filesystem.write(path.join(dir, "plugin.ts"), "export default {}")
+      },
+    })
+    const previous = process.env[TRUSTED_PLUGIN_PATHS_ENV]
+    process.env[TRUSTED_PLUGIN_PATHS_ENV] = JSON.stringify([path.join(tmp.path, "plugin.ts")])
+
+    try {
+      const hit = await ConfigPlugin.resolvePluginSpec("./plugin.ts", path.join(tmp.path, "opencode.json"))
+      expect(ConfigPlugin.pluginSpecifier(hit)).toBe("./plugin.ts")
+    } finally {
+      if (previous === undefined) delete process.env[TRUSTED_PLUGIN_PATHS_ENV]
+      else process.env[TRUSTED_PLUGIN_PATHS_ENV] = previous
+    }
   })
 
   test("resolves plugin directory paths to directory urls", async () => {

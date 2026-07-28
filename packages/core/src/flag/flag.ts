@@ -69,6 +69,9 @@ export const Flag = {
   get OPENCODE_DISABLE_RUNTIME_DOWNLOADS() {
     return truthy("OPENCODE_DISABLE_RUNTIME_DOWNLOADS")
   },
+  get OPENCODE_DISABLE_REMOTE_CONFIG() {
+    return truthy("OPENCODE_DISABLE_REMOTE_CONFIG")
+  },
   get OPENCODE_PERMISSION() {
     return process.env["OPENCODE_PERMISSION"]
   },

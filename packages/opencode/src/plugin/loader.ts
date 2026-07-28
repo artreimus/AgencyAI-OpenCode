@@ -9,6 +9,11 @@ import {
   type PluginSource,
 } from "./shared"
 import { ConfigPlugin } from "@/config/plugin"
+import {
+  assertTrustedPluginSpec,
+  loadTrustedPluginAllowlist,
+  type TrustedPluginAllowlist,
+} from "@opencode-ai/core/local-runtime-policy"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 
@@ -86,11 +91,21 @@ export namespace PluginLoader {
   export async function resolve(
     plan: Plan,
     kind: PluginKind,
+    trustedPlugins?: TrustedPluginAllowlist,
   ): Promise<
     | { ok: true; value: Resolved }
     | { ok: false; stage: "missing"; value: Missing }
     | { ok: false; stage: "install" | "entry" | "compatibility"; error: unknown }
   > {
+    const policy = trustedPlugins === undefined ? await loadTrustedPluginAllowlist() : trustedPlugins
+    // Apply the opt-in trusted-path boundary before npm resolution, directory
+    // inspection, or any other plugin-controlled filesystem work.
+    try {
+      await assertTrustedPluginSpec(plan.spec, policy)
+    } catch (error) {
+      return { ok: false, stage: "entry", error }
+    }
+
     // First make sure the plugin exists locally, installing npm plugins on demand.
     let target = ""
     try {
@@ -133,9 +148,16 @@ export namespace PluginLoader {
   }
 
   // Import the resolved module only after all earlier validation has succeeded.
-  export async function load(row: Resolved): Promise<{ ok: true; value: Loaded } | { ok: false; error: unknown }> {
+  export async function load(
+    row: Resolved,
+    trustedPlugins?: TrustedPluginAllowlist,
+  ): Promise<{ ok: true; value: Loaded } | { ok: false; error: unknown }> {
+    const policy = trustedPlugins === undefined ? await loadTrustedPluginAllowlist() : trustedPlugins
     let mod
     try {
+      // Re-check immediately before import so a file replaced with a symlink
+      // after resolution is still rejected.
+      await assertTrustedPluginSpec(row.spec, policy)
       mod = await import(row.entry)
     } catch (error) {
       return { ok: false, error }
@@ -153,6 +175,7 @@ export namespace PluginLoader {
     finish: ((load: Loaded, origin: ConfigPlugin.Origin, retry: boolean) => Promise<R | undefined>) | undefined,
     missing: ((value: Missing, origin: ConfigPlugin.Origin, retry: boolean) => Promise<R | undefined>) | undefined,
     report: Report | undefined,
+    trustedPlugins: TrustedPluginAllowlist,
   ): Promise<AttemptResult<R>> {
     const plan = candidate.plan
     const filePlugin = pluginSource(plan.spec) === "file"
@@ -162,7 +185,7 @@ export namespace PluginLoader {
 
     report?.start?.(candidate, retry)
 
-    const resolved = await resolve(plan, kind)
+    const resolved = await resolve(plan, kind, trustedPlugins)
     if (!resolved.ok) {
       if (resolved.stage === "missing") {
         // Missing entrypoints are handled separately so callers can still inspect package metadata,
@@ -178,7 +201,7 @@ export namespace PluginLoader {
       return { retry: filePlugin && isRetryableResolveError(resolved.stage, resolved.error) }
     }
 
-    const loaded = await load(resolved.value)
+    const loaded = await load(resolved.value, trustedPlugins)
     if (!loaded.ok) {
       report?.error?.(candidate, retry, "load", loaded.error, resolved.value)
       return { retry: false }
@@ -206,10 +229,11 @@ export namespace PluginLoader {
   // once after the caller finishes preparing dependencies. Once dynamic import runs, failures are
   // treated as permanent for this process because Bun caches failed module resolution.
   export async function loadExternal<R = Loaded>(input: Input<R>): Promise<R[]> {
+    const trustedPlugins = await loadTrustedPluginAllowlist()
     const candidates = input.items.map((origin) => ({ origin, plan: plan(origin.spec) }))
     const list: Array<Promise<AttemptResult<R>>> = []
     for (const candidate of candidates) {
-      list.push(attempt(candidate, input.kind, false, input.finish, input.missing, input.report))
+      list.push(attempt(candidate, input.kind, false, input.finish, input.missing, input.report, trustedPlugins))
     }
     const out = await Promise.all(list)
     if (input.wait) {
@@ -225,7 +249,7 @@ export namespace PluginLoader {
         if (!candidate || pluginSource(candidate.plan.spec) !== "file") continue
         deps ??= input.wait()
         await deps
-        out[i] = await attempt(candidate, input.kind, true, input.finish, input.missing, input.report)
+        out[i] = await attempt(candidate, input.kind, true, input.finish, input.missing, input.report, trustedPlugins)
       }
     }
 

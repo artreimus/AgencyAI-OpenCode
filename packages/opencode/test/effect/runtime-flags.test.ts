@@ -27,6 +27,8 @@ describe("RuntimeFlags", () => {
             OPENCODE_AUTO_SHARE: "true",
             OPENCODE_DISABLE_EMBEDDED_WEB_UI: "true",
             OPENCODE_DISABLE_EXTERNAL_SKILLS: "true",
+            OPENCODE_DISABLE_REMOTE_INSTRUCTIONS: "true",
+            OPENCODE_DISABLE_REMOTE_SKILLS: "true",
             OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
             OPENCODE_EXPERIMENTAL: "true",
             OPENCODE_ENABLE_EXA: "true",
@@ -43,6 +45,8 @@ describe("RuntimeFlags", () => {
       expect(flags.disableDefaultPlugins).toBe(true)
       expect(flags.disableEmbeddedWebUi).toBe(true)
       expect(flags.disableExternalSkills).toBe(true)
+      expect(flags.disableRemoteInstructions).toBe(true)
+      expect(flags.disableRemoteSkills).toBe(true)
       expect(flags.disableLspDownload).toBe(true)
       expect(flags.disableClaudeCodePrompt).toBe(false)
       expect(flags.enableExa).toBe(true)
@@ -109,6 +113,8 @@ describe("RuntimeFlags", () => {
       expect(flags.disableDefaultPlugins).toBe(true)
       expect(flags.disableEmbeddedWebUi).toBe(false)
       expect(flags.disableExternalSkills).toBe(false)
+      expect(flags.disableRemoteInstructions).toBe(false)
+      expect(flags.disableRemoteSkills).toBe(false)
       expect(flags.disableLspDownload).toBe(false)
       expect(flags.disableClaudeCodePrompt).toBe(false)
       expect(flags.disableClaudeCodeSkills).toBe(false)
@@ -143,6 +149,31 @@ describe("RuntimeFlags", () => {
       const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ OPENCODE_DISABLE_EXTERNAL_SKILLS: "true" })))
 
       expect(flags.disableExternalSkills).toBe(true)
+    }),
+  )
+
+  it.effect("remote content flags default to false", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+
+      expect(flags.disableRemoteInstructions).toBe(false)
+      expect(flags.disableRemoteSkills).toBe(false)
+    }),
+  )
+
+  it.effect("remote content flags read their dedicated environment variables", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(
+        Effect.provide(
+          fromConfig({
+            OPENCODE_DISABLE_REMOTE_INSTRUCTIONS: "true",
+            OPENCODE_DISABLE_REMOTE_SKILLS: "true",
+          }),
+        ),
+      )
+
+      expect(flags.disableRemoteInstructions).toBe(true)
+      expect(flags.disableRemoteSkills).toBe(true)
     }),
   )
 
@@ -321,6 +352,8 @@ describe("RuntimeFlags", () => {
               OPENCODE_PURE: "true",
               OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
               OPENCODE_DISABLE_EXTERNAL_SKILLS: "true",
+              OPENCODE_DISABLE_REMOTE_INSTRUCTIONS: "true",
+              OPENCODE_DISABLE_REMOTE_SKILLS: "true",
               OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
               OPENCODE_EXPERIMENTAL: "true",
               OPENCODE_ENABLE_EXA: "true",
@@ -335,6 +368,8 @@ describe("RuntimeFlags", () => {
       expect(flags.disableDefaultPlugins).toBe(false)
       expect(flags.disableEmbeddedWebUi).toBe(false)
       expect(flags.disableExternalSkills).toBe(false)
+      expect(flags.disableRemoteInstructions).toBe(false)
+      expect(flags.disableRemoteSkills).toBe(false)
       expect(flags.disableLspDownload).toBe(false)
       expect(flags.disableClaudeCodePrompt).toBe(false)
       expect(flags.disableClaudeCodeSkills).toBe(false)
