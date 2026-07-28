@@ -1,0 +1,146 @@
+name: AgencyAI runtime
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENCODE_VERSION: "1.17.11"
+  OPENCODE_CHANNEL: latest
+  UPSTREAM_OPENCODE_COMMIT: 67aec2212010d67775c35e696d8b8b54902eb338
+
+jobs:
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify upstream provenance
+        run: |
+          git merge-base --is-ancestor "$UPSTREAM_OPENCODE_COMMIT" HEAD
+          test "$(git show "$UPSTREAM_OPENCODE_COMMIT:packages/core/package.json" | jq -r .version)" = "$OPENCODE_VERSION"
+
+      - name: Setup Bun and frozen dependencies
+        uses: ./.github/actions/setup-bun
+        with:
+          install-flags: --frozen-lockfile
+
+      - name: Test runtime-download boundary
+        working-directory: packages/core
+        run: |
+          bun test test/npm.test.ts
+          bun typecheck
+
+      - name: Build macOS arm64 runtime
+        run: bun packages/opencode/script/build.ts --single --skip-embed-web-ui --skip-install
+
+      - name: Verify binary
+        run: |
+          BINARY=packages/opencode/dist/opencode-darwin-arm64/bin/opencode
+          test -x "$BINARY"
+          test "$("$BINARY" --version)" = "$OPENCODE_VERSION"
+          file "$BINARY" | grep -q "arm64"
+          codesign --force --sign - "$BINARY"
+          codesign --verify --verbose=2 "$BINARY"
+
+      - name: Stage archive and provenance
+        run: |
+          mkdir -p dist
+          (
+            cd packages/opencode/dist/opencode-darwin-arm64/bin
+            zip -9 "$GITHUB_WORKSPACE/dist/opencode-darwin-arm64.zip" opencode
+          )
+          cp LICENSE dist/LICENSE-OpenCode
+          cp AGENCYAI_FORK_NOTICE.md dist/AGENCYAI_FORK_NOTICE.md
+          jq -n \
+            --arg version "$OPENCODE_VERSION" \
+            --arg upstreamCommit "$UPSTREAM_OPENCODE_COMMIT" \
+            --arg forkCommit "$GITHUB_SHA" \
+            --arg workflowRun "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{
+              schemaVersion: 1,
+              component: "AgencyAI-OpenCode",
+              version: $version,
+              upstream: {
+                repository: "https://github.com/anomalyco/opencode",
+                tag: ("v" + $version),
+                commit: $upstreamCommit
+              },
+              fork: {
+                repository: ("https://github.com/" + env.GITHUB_REPOSITORY),
+                commit: $forkCommit
+              },
+              workflowRun: $workflowRun,
+              target: "aarch64-apple-darwin",
+              asset: "opencode-darwin-arm64.zip"
+            }' > dist/provenance.json
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          file: packages/opencode/dist/opencode-darwin-arm64/bin/opencode
+          format: spdx-json
+          output-file: dist/opencode-darwin-arm64.spdx.json
+          artifact-name: opencode-darwin-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.49.0
+
+      - name: Generate CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          file: packages/opencode/dist/opencode-darwin-arm64/bin/opencode
+          format: cyclonedx-json
+          output-file: dist/opencode-darwin-arm64.cdx.json
+          artifact-name: opencode-darwin-arm64.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.49.0
+
+      - name: Generate build-source CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist/opencode-build-source.cdx.json
+          artifact-name: opencode-build-source.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.49.0
+
+      - name: Record hashes
+        run: |
+          shasum -a 256 \
+            dist/opencode-darwin-arm64.zip \
+            packages/opencode/dist/opencode-darwin-arm64/bin/opencode \
+            dist/opencode-darwin-arm64.spdx.json \
+            dist/opencode-darwin-arm64.cdx.json \
+            dist/opencode-build-source.cdx.json \
+            dist/LICENSE-OpenCode \
+            dist/AGENCYAI_FORK_NOTICE.md \
+            dist/provenance.json \
+            > dist/SHA256SUMS
+
+      - name: Upload private workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agencyai-opencode-${{ env.OPENCODE_VERSION }}-darwin-arm64
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/opencode-darwin-arm64.zip
+            dist/opencode-darwin-arm64.spdx.json
+            dist/opencode-darwin-arm64.cdx.json
+            dist/opencode-build-source.cdx.json
+            dist/LICENSE-OpenCode
+            dist/AGENCYAI_FORK_NOTICE.md
+            dist/provenance.json
+            dist/SHA256SUMS
