@@ -22,13 +22,19 @@ export const VERSION = "1.17.11"
 export const TARGET = "aarch64-apple-darwin"
 export const UPSTREAM_TAG = `v${VERSION}`
 export const UPSTREAM_COMMIT = "67aec2212010d67775c35e696d8b8b54902eb338"
-export const FORK_TAG = "product-opencode-v1.17.11-p2"
+export const FORK_TAG = "product-opencode-v1.17.11-p3"
 export const REVIEWED_PATCH_COMMITS = [
   "14c9607366e56d9c0c0f34c5575c7e9045b24c2b",
   "2a117b609748bc9bda24f74bdaea24600eeba676",
   "dd1c3809ac23b91ec2fbdebc47c18cc45d79ad03",
 ]
 export const GHOSTTY_WEB_COMMIT = "20bd3613f59dfc0f088a9aec498db2fa1a08b768"
+export const MODELS_DEV_SOURCE_REPOSITORY = "https://github.com/anomalyco/models.dev"
+export const MODELS_DEV_SOURCE_COMMIT = "814f7e04e0f320a6a68fbdd85feae5dfb25e7611"
+export const MODELS_DEV_SOURCE_COMMIT_DATE = "2026-07-28T18:54:24Z"
+export const MODELS_DEV_SNAPSHOT_FILE = ".github/agencyai/models-dev-api.json"
+export const MODELS_DEV_SNAPSHOT_METADATA_FILE = ".github/agencyai/models-dev-snapshot.json"
+export const MODELS_DEV_SNAPSHOT_SHA256 = "586465440061b34b1575a968b8d04d2d302200a8fe37479be80831356d205b76"
 export const ARCHIVE = "opencode-darwin-arm64.zip"
 export const CHECKSUMS = "SHA256SUMS"
 export const WORKFLOW_FILE = ".github/workflows/agencyai-runtime.yml"
@@ -67,6 +73,9 @@ const ALLOWED_POST_REVIEW_PATHS = new Set([
   WORKFLOW_FILE,
   ".github/scripts/agencyai-runtime-artifact.mjs",
   ".github/scripts/agencyai-runtime-artifact.test.mjs",
+  MODELS_DEV_SNAPSHOT_FILE,
+  MODELS_DEV_SNAPSHOT_METADATA_FILE,
+  "AGENCYAI_FORK_NOTICE.md",
   "packages/core/test/npm.test.ts",
   "packages/app/package.json",
   "bun.lock",
@@ -203,6 +212,64 @@ export function verifySource(sourceRoot) {
     "bun.lock is missing the exact ghostty-web resolution or integrity",
   )
 
+  const snapshotMetadata = readJson(join(sourceRoot, MODELS_DEV_SNAPSHOT_METADATA_FILE))
+  invariant(
+    JSON.stringify(Object.keys(snapshotMetadata).sort()) ===
+      JSON.stringify(
+        [
+          "buildCommand",
+          "schemaVersion",
+          "snapshotFile",
+          "snapshotSha256",
+          "sourceCommit",
+          "sourceCommitDate",
+          "sourcePath",
+          "sourceRepository",
+        ].sort(),
+      ),
+    "Unexpected models.dev snapshot metadata fields",
+  )
+  invariant(snapshotMetadata.schemaVersion === 1, "Unsupported models.dev snapshot metadata schema")
+  invariant(
+    snapshotMetadata.sourceRepository === MODELS_DEV_SOURCE_REPOSITORY,
+    "Unexpected models.dev source repository",
+  )
+  invariant(snapshotMetadata.sourceCommit === MODELS_DEV_SOURCE_COMMIT, "Unexpected models.dev source commit")
+  invariant(
+    snapshotMetadata.sourceCommitDate === MODELS_DEV_SOURCE_COMMIT_DATE,
+    "Unexpected models.dev source commit date",
+  )
+  invariant(
+    snapshotMetadata.buildCommand === "bun run --cwd packages/web build",
+    "Unexpected models.dev snapshot build command",
+  )
+  invariant(
+    snapshotMetadata.sourcePath === "packages/web/dist/_api.json",
+    "Unexpected models.dev generated source path",
+  )
+  invariant(snapshotMetadata.snapshotFile === MODELS_DEV_SNAPSHOT_FILE, "Unexpected models.dev snapshot path")
+  invariant(
+    snapshotMetadata.snapshotSha256 === MODELS_DEV_SNAPSHOT_SHA256,
+    "Unexpected models.dev snapshot metadata hash",
+  )
+  invariant(
+    hashFile(join(sourceRoot, MODELS_DEV_SNAPSHOT_FILE)) === MODELS_DEV_SNAPSHOT_SHA256,
+    "Vendored models.dev snapshot hash changed",
+  )
+  const modelsDevCatalog = readJson(join(sourceRoot, MODELS_DEV_SNAPSHOT_FILE))
+  invariant(
+    modelsDevCatalog &&
+      typeof modelsDevCatalog === "object" &&
+      !Array.isArray(modelsDevCatalog) &&
+      Object.keys(modelsDevCatalog).length > 0,
+    "Vendored models.dev snapshot must be a non-empty JSON object",
+  )
+  const workflow = readFileSync(join(sourceRoot, WORKFLOW_FILE), "utf8")
+  invariant(
+    workflow.includes("MODELS_DEV_API_JSON: ${{ github.workspace }}/.github/agencyai/models-dev-api.json"),
+    "Runtime workflow must build against the vendored models.dev snapshot",
+  )
+
   fullSha(head, "Fork commit")
   return { head, patches }
 }
@@ -258,12 +325,7 @@ function toolOutput(commandName, args) {
 }
 
 function environmentFlags() {
-  return Object.fromEntries(
-    Object.keys(EXPECTED_RUNTIME_ENVIRONMENT).map((name) => [
-      name,
-      process.env[name] ?? null,
-    ]),
-  )
+  return Object.fromEntries(Object.keys(EXPECTED_RUNTIME_ENVIRONMENT).map((name) => [name, process.env[name] ?? null]))
 }
 
 export function writeChecksumManifest(artifactDir) {
@@ -290,6 +352,8 @@ export function finalizeArtifact({ sourceRoot, binary, artifactDir }) {
 
   const workflowHash = hashFile(join(sourceRoot, WORKFLOW_FILE))
   const lockHash = hashFile(join(sourceRoot, "bun.lock"))
+  const modelsDevSnapshotHash = hashFile(join(sourceRoot, MODELS_DEV_SNAPSHOT_FILE))
+  const modelsDevMetadataHash = hashFile(join(sourceRoot, MODELS_DEV_SNAPSHOT_METADATA_FILE))
   const archiveHash = hashFile(join(artifactDir, ARCHIVE))
   const binaryHash = hashFile(binary)
   const licenseHash = hashFile(join(artifactDir, "LICENSE-OpenCode"))
@@ -356,6 +420,14 @@ export function finalizeArtifact({ sourceRoot, binary, artifactDir }) {
         source: `github:anomalyco/ghostty-web#${GHOSTTY_WEB_COMMIT}`,
         commit: GHOSTTY_WEB_COMMIT,
       },
+      modelsDev: {
+        source: MODELS_DEV_SOURCE_REPOSITORY,
+        commit: MODELS_DEV_SOURCE_COMMIT,
+        buildCommand: "bun run --cwd packages/web build",
+        sourcePath: "packages/web/dist/_api.json",
+        file: MODELS_DEV_SNAPSHOT_FILE,
+        sha256: modelsDevSnapshotHash,
+      },
     },
     sboms,
     notices: [
@@ -365,6 +437,8 @@ export function finalizeArtifact({ sourceRoot, binary, artifactDir }) {
     materials: [
       { file: WORKFLOW_FILE, sha256: workflowHash },
       { file: "bun.lock", sha256: lockHash },
+      { file: MODELS_DEV_SNAPSHOT_FILE, sha256: modelsDevSnapshotHash },
+      { file: MODELS_DEV_SNAPSHOT_METADATA_FILE, sha256: modelsDevMetadataHash },
     ],
   }
 
@@ -425,6 +499,30 @@ export function verifyArtifact(artifactDir) {
     provenance.dependencies.ghosttyWeb.source === `github:anomalyco/ghostty-web#${GHOSTTY_WEB_COMMIT}`,
     "Provenance contains an unreviewed ghostty-web source",
   )
+  invariant(
+    provenance.dependencies?.modelsDev?.source === MODELS_DEV_SOURCE_REPOSITORY,
+    "Provenance contains an unreviewed models.dev source",
+  )
+  invariant(
+    provenance.dependencies?.modelsDev?.commit === MODELS_DEV_SOURCE_COMMIT,
+    "Provenance contains an unreviewed models.dev commit",
+  )
+  invariant(
+    provenance.dependencies?.modelsDev?.buildCommand === "bun run --cwd packages/web build",
+    "Provenance contains an unreviewed models.dev build command",
+  )
+  invariant(
+    provenance.dependencies?.modelsDev?.sourcePath === "packages/web/dist/_api.json",
+    "Provenance contains an unreviewed models.dev generated source path",
+  )
+  invariant(
+    provenance.dependencies?.modelsDev?.file === MODELS_DEV_SNAPSHOT_FILE,
+    "Provenance contains an unreviewed models.dev snapshot path",
+  )
+  invariant(
+    provenance.dependencies?.modelsDev?.sha256 === MODELS_DEV_SNAPSHOT_SHA256,
+    "Provenance contains an unreviewed models.dev snapshot hash",
+  )
   invariant(provenance.workflow?.file === WORKFLOW_FILE, "Unexpected provenance workflow path")
   invariant(/^[0-9a-f]{64}$/.test(provenance.workflow?.sha256), "Invalid workflow hash")
   invariant(/^[0-9a-f]{64}$/.test(provenance.dependencies?.lockSha256), "Invalid lockfile hash")
@@ -480,15 +578,25 @@ export function verifyArtifact(artifactDir) {
   for (const entry of provenance.notices) {
     invariant(hashFile(join(artifactDir, entry.file)) === entry.sha256, `Notice hash mismatch: ${entry.file}`)
   }
-  const expectedMaterials = [WORKFLOW_FILE, "bun.lock"]
+  const expectedMaterials = [
+    WORKFLOW_FILE,
+    "bun.lock",
+    MODELS_DEV_SNAPSHOT_FILE,
+    MODELS_DEV_SNAPSHOT_METADATA_FILE,
+  ].sort()
   invariant(
     JSON.stringify((provenance.materials ?? []).map((entry) => entry.file).sort()) ===
       JSON.stringify(expectedMaterials),
-    "Provenance must describe the workflow and lockfile materials",
+    "Provenance must describe the exact reviewed build materials",
   )
   for (const entry of provenance.materials) {
     invariant(/^[0-9a-f]{64}$/.test(entry.sha256), `Invalid material hash: ${entry.file}`)
   }
+  const materialHashes = Object.fromEntries(provenance.materials.map((entry) => [entry.file, entry.sha256]))
+  invariant(
+    materialHashes[MODELS_DEV_SNAPSHOT_FILE] === MODELS_DEV_SNAPSHOT_SHA256,
+    "models.dev material hash does not match its dependency provenance",
+  )
   return provenance
 }
 

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "sourceRepository": "https://github.com/anomalyco/models.dev",
+  "sourceCommit": "814f7e04e0f320a6a68fbdd85feae5dfb25e7611",
+  "sourceCommitDate": "2026-07-28T18:54:24Z",
+  "buildCommand": "bun run --cwd packages/web build",
+  "sourcePath": "packages/web/dist/_api.json",
+  "snapshotFile": ".github/agencyai/models-dev-api.json",
+  "snapshotSha256": "586465440061b34b1575a968b8d04d2d302200a8fe37479be80831356d205b76"
+}

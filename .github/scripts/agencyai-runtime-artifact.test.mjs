@@ -18,6 +18,11 @@ import {
   EXPECTED_RUNTIME_ENVIRONMENT,
   FORK_TAG,
   GHOSTTY_WEB_COMMIT,
+  MODELS_DEV_SNAPSHOT_FILE,
+  MODELS_DEV_SNAPSHOT_METADATA_FILE,
+  MODELS_DEV_SNAPSHOT_SHA256,
+  MODELS_DEV_SOURCE_COMMIT,
+  MODELS_DEV_SOURCE_REPOSITORY,
   REVIEWED_PATCH_COMMITS,
   TARGET,
   UPSTREAM_COMMIT,
@@ -91,6 +96,14 @@ function fixtureArtifact() {
         source: `github:anomalyco/ghostty-web#${GHOSTTY_WEB_COMMIT}`,
         commit: GHOSTTY_WEB_COMMIT,
       },
+      modelsDev: {
+        source: MODELS_DEV_SOURCE_REPOSITORY,
+        commit: MODELS_DEV_SOURCE_COMMIT,
+        buildCommand: "bun run --cwd packages/web build",
+        sourcePath: "packages/web/dist/_api.json",
+        file: MODELS_DEV_SNAPSHOT_FILE,
+        sha256: MODELS_DEV_SNAPSHOT_SHA256,
+      },
     },
     sboms: [
       {
@@ -113,6 +126,8 @@ function fixtureArtifact() {
     materials: [
       { file: WORKFLOW_FILE, sha256: sha("workflow") },
       { file: "bun.lock", sha256: sha("lock") },
+      { file: MODELS_DEV_SNAPSHOT_FILE, sha256: MODELS_DEV_SNAPSHOT_SHA256 },
+      { file: MODELS_DEV_SNAPSHOT_METADATA_FILE, sha256: sha("models metadata") },
     ],
   }
   writeFileSync(join(artifact, "provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`)
@@ -153,6 +168,16 @@ describe("downloadable artifact verification", () => {
     const { artifact } = fixtureArtifact()
     writeFileSync(join(artifact, "LICENSE-OpenCode"), "tampered\n")
     expect(() => verifyArtifact(artifact)).toThrow("SHA256 mismatch")
+  })
+
+  test("rejects an unreviewed models.dev snapshot", () => {
+    const { artifact } = fixtureArtifact()
+    const provenancePath = join(artifact, "provenance.json")
+    const provenance = JSON.parse(readFileSync(provenancePath, "utf8"))
+    provenance.dependencies.modelsDev.sha256 = "f".repeat(64)
+    writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`)
+    writeChecksumManifest(artifact)
+    expect(() => verifyArtifact(artifact)).toThrow("unreviewed models.dev snapshot hash")
   })
 
   test("rejects missing and extra artifact paths", () => {

@@ -16,6 +16,7 @@ permissions:
 env:
   OPENCODE_VERSION: "1.17.11"
   OPENCODE_CHANNEL: latest
+  MODELS_DEV_API_JSON: ${{ github.workspace }}/.github/agencyai/models-dev-api.json
   OPENCODE_DISABLE_AUTOUPDATE: "1"
   OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1"
   OPENCODE_DISABLE_DEFAULT_PLUGINS: "1"
