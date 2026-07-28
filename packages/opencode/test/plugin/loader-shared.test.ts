@@ -5,11 +5,13 @@ import path from "path"
 import { pathToFileURL } from "url"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+import { TRUSTED_PLUGIN_PATHS_ENV } from "@opencode-ai/core/local-runtime-policy"
 import { disposeAllInstances, provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const { Plugin } = await import("../../src/plugin/index")
 const { PluginLoader } = await import("../../src/plugin/loader")
+const { ConfigPlugin } = await import("../../src/config/plugin")
 const { readPackageThemes } = await import("../../src/plugin/shared")
 const { EventV2Bridge } = await import("../../src/event-v2-bridge")
 const { Npm } = await import("@opencode-ai/core/npm")
@@ -66,6 +68,96 @@ function load(dir: string, flags?: Parameters<typeof RuntimeFlags.layer>[0]) {
 }
 
 describe("plugin.loader.shared", () => {
+  it.live("loads only exact allowlisted files and blocks discovered, relative, remote, npm, and symlink specs", () =>
+    withTmp(
+      async (dir) => {
+        const allowed = path.join(dir, "allowed.ts")
+        const blocked = path.join(dir, "blocked.ts")
+        const symlink = path.join(dir, "linked.ts")
+        const pluginDir = path.join(dir, "plugin")
+        const auto = path.join(pluginDir, "auto.ts")
+        await fs.mkdir(pluginDir)
+        await Bun.write(allowed, "export default {}\n")
+        await Bun.write(blocked, "export default {}\n")
+        await Bun.write(auto, "export default {}\n")
+        await fs.symlink(blocked, symlink)
+        return { allowed, blocked, symlink }
+      },
+      (tmp) =>
+        Effect.gen(function* () {
+          const previous = process.env[TRUSTED_PLUGIN_PATHS_ENV]
+          process.env[TRUSTED_PLUGIN_PATHS_ENV] = JSON.stringify([tmp.extra.allowed])
+          const add = spyOn(Npm, "add").mockRejectedValue(new Error("npm must not run"))
+          const errors: string[] = []
+
+          try {
+            const discovered = yield* Effect.promise(() => ConfigPlugin.load(tmp.path))
+            const specs = [
+              pathToFileURL(tmp.extra.allowed).href,
+              pathToFileURL(tmp.extra.blocked).href,
+              pathToFileURL(tmp.extra.symlink).href,
+              "./allowed.ts",
+              "example-plugin@1.0.0",
+              "https://example.com/plugin.ts",
+              ...discovered,
+            ]
+            const loaded = yield* Effect.promise(() =>
+              PluginLoader.loadExternal({
+                items: specs.map((spec) => ({
+                  spec,
+                  scope: "local" as const,
+                  source: tmp.path,
+                })),
+                kind: "tui",
+                finish: async (item) => item.spec,
+                report: {
+                  error(candidate, _retry, stage) {
+                    errors.push(`${stage}:${candidate.plan.spec}`)
+                  },
+                },
+              }),
+            )
+
+            expect(loaded).toEqual([pathToFileURL(tmp.extra.allowed).href])
+            expect(add).not.toHaveBeenCalled()
+            expect(errors).toHaveLength(specs.length - 1)
+            expect(errors.every((item) => item.startsWith("entry:"))).toBe(true)
+          } finally {
+            add.mockRestore()
+            if (previous === undefined) delete process.env[TRUSTED_PLUGIN_PATHS_ENV]
+            else process.env[TRUSTED_PLUGIN_PATHS_ENV] = previous
+          }
+        }),
+    ),
+  )
+
+  it.live("fails closed before loading plugins when trusted plugin policy JSON is invalid", () =>
+    Effect.gen(function* () {
+      const previous = process.env[TRUSTED_PLUGIN_PATHS_ENV]
+      process.env[TRUSTED_PLUGIN_PATHS_ENV] = "{"
+
+      try {
+        yield* Effect.promise(async () => {
+          let error: unknown
+          try {
+            await PluginLoader.loadExternal({
+              items: [],
+              kind: "tui",
+            })
+          } catch (cause) {
+            error = cause
+          }
+          expect(error).toBeInstanceOf(Error)
+          if (!(error instanceof Error)) throw new Error("Expected trusted plugin policy error")
+          expect(error.message).toContain("must be a JSON array")
+        })
+      } finally {
+        if (previous === undefined) delete process.env[TRUSTED_PLUGIN_PATHS_ENV]
+        else process.env[TRUSTED_PLUGIN_PATHS_ENV] = previous
+      }
+    }),
+  )
+
   it.live("loads a file:// plugin function export", () =>
     withTmp(
       async (dir) => {

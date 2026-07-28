@@ -1,5 +1,6 @@
 import { Glob } from "@opencode-ai/core/util/glob"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
+import { trustedPluginPolicyEnabled } from "@opencode-ai/core/local-runtime-policy"
 import { pathToFileURL } from "url"
 import { isPathPluginSpec, parsePluginSpecifier, resolvePathPluginTarget } from "@/plugin/shared"
 import path from "path"
@@ -45,6 +46,10 @@ export async function resolvePluginSpec(
 ): Promise<ConfigPluginV1.Spec> {
   const spec = pluginSpecifier(plugin)
   if (!isPathPluginSpec(spec)) return plugin
+  // Keep the declaration's original syntax while trusted-plugin policy is
+  // active. The loader must be able to distinguish and reject a relative spec
+  // even when it happens to resolve to an allowlisted file.
+  if (trustedPluginPolicyEnabled()) return plugin
 
   const base = path.dirname(configFilepath)
   const file = (() => {

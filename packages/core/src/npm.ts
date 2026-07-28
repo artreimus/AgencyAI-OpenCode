@@ -11,6 +11,7 @@ import { LayerNode } from "./effect/layer-node"
 import { filesystem } from "./effect/layer-node-platform"
 import { makeRuntime } from "./effect/runtime"
 import { NpmConfig } from "./npm-config"
+import { Flag } from "./flag/flag"
 
 export class InstallFailedError extends Schema.TaggedErrorClass<InstallFailedError>()("NpmInstallFailedError", {
   add: Schema.Array(Schema.String).pipe(Schema.optional),
@@ -18,13 +19,23 @@ export class InstallFailedError extends Schema.TaggedErrorClass<InstallFailedErr
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+export class RuntimeDownloadDisabledError extends Schema.TaggedErrorClass<RuntimeDownloadDisabledError>()(
+  "NpmRuntimeDownloadDisabledError",
+  {
+    add: Schema.Array(Schema.String).pipe(Schema.optional),
+    dir: Schema.String,
+  },
+) {}
+
 export interface EntryPoint {
   readonly directory: string
   readonly entrypoint?: string
 }
 
 export interface Interface {
-  readonly add: (pkg: string) => Effect.Effect<EntryPoint, InstallFailedError | EffectFlock.LockError>
+  readonly add: (
+    pkg: string,
+  ) => Effect.Effect<EntryPoint, InstallFailedError | RuntimeDownloadDisabledError | EffectFlock.LockError>
   readonly install: (
     dir: string,
     input?: {
@@ -33,8 +44,8 @@ export interface Interface {
         version?: string
       }[]
     },
-  ) => Effect.Effect<void, EffectFlock.LockError | InstallFailedError>
-  readonly which: (pkg: string, bin?: string) => Effect.Effect<string | undefined>
+  ) => Effect.Effect<void, EffectFlock.LockError | InstallFailedError | RuntimeDownloadDisabledError>
+  readonly which: (pkg: string, bin?: string) => Effect.Effect<string | undefined, RuntimeDownloadDisabledError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Npm") {}
@@ -78,6 +89,12 @@ export const layer = Layer.effect(
     const directory = (pkg: string) => path.join(global.cache, "packages", sanitize(pkg))
     const reify = (input: { dir: string; add?: string[] }) =>
       Effect.gen(function* () {
+        if (Flag.OPENCODE_DISABLE_RUNTIME_DOWNLOADS) {
+          return yield* new RuntimeDownloadDisabledError({
+            add: input.add,
+            dir: input.dir,
+          })
+        }
         yield* flock.acquire(`npm-install:${input.dir}`)
         const { Arborist } = yield* Effect.promise(() => import("@npmcli/arborist"))
         const add = input.add ?? []
@@ -225,6 +242,13 @@ export const layer = Layer.effect(
             return Option.some(path.join(binDir, bin.value))
           }
 
+          if (Flag.OPENCODE_DISABLE_RUNTIME_DOWNLOADS) {
+            return yield* new RuntimeDownloadDisabledError({
+              add: [pkg],
+              dir,
+            })
+          }
+
           yield* fs.remove(path.join(dir, "package-lock.json")).pipe(Effect.orElseSucceed(() => {}))
 
           yield* add(pkg)
@@ -234,7 +258,9 @@ export const layer = Layer.effect(
           return Option.some(path.join(binDir, resolved.value))
         }).pipe(
           Effect.scoped,
-          Effect.orElseSucceed(() => Option.none<string>()),
+          Effect.catch((error) =>
+            error instanceof RuntimeDownloadDisabledError ? Effect.fail(error) : Effect.succeed(Option.none<string>()),
+          ),
         ),
       )
     })

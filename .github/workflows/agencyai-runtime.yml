@@ -1,0 +1,194 @@
+name: AgencyAI runtime
+
+# AgencyAI wrapper plan: PLAN_AGENCYAI_DESKTOP_MVP.md, PR04 / release gate G2.
+
+on:
+  push:
+    branches:
+      - agencyai-*
+      - codex/agencyai-*
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENCODE_VERSION: "1.17.11"
+  OPENCODE_CHANNEL: latest
+  MODELS_DEV_API_JSON: ${{ github.workspace }}/.github/agencyai/models-dev-api.json
+  OPENCODE_DISABLE_AUTOUPDATE: "1"
+  OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1"
+  OPENCODE_DISABLE_DEFAULT_PLUGINS: "1"
+  OPENCODE_DISABLE_EXTERNAL_SKILLS: "1"
+  OPENCODE_DISABLE_MODELS_FETCH: "1"
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+  OPENCODE_DISABLE_REMOTE_CONFIG: "1"
+  OPENCODE_DISABLE_REMOTE_INSTRUCTIONS: "1"
+  OPENCODE_DISABLE_REMOTE_SKILLS: "1"
+  OPENCODE_DISABLE_RUNTIME_DOWNLOADS: "1"
+  OPENCODE_DISABLE_SHARE: "1"
+  OPENCODE_ENABLE_EXA: "0"
+  OPENCODE_TRUSTED_PLUGIN_PATHS: "[]"
+  UPSTREAM_OPENCODE_COMMIT: 67aec2212010d67775c35e696d8b8b54902eb338
+  RUNTIME_BINARY: packages/opencode/dist/opencode-darwin-arm64/bin/opencode
+  RUNTIME_ARTIFACT_NAME: agencyai-opencode-1.17.11-darwin-arm64
+
+jobs:
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout exact event source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: Setup pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Configure isolated artifact directory
+        run: echo "RUNTIME_ARTIFACT_DIR=$RUNNER_TEMP/$RUNTIME_ARTIFACT_NAME" >> "$GITHUB_ENV"
+
+      - name: Verify reviewed source provenance
+        run: bun .github/scripts/agencyai-runtime-artifact.mjs verify-source --source-root "$GITHUB_WORKSPACE"
+
+      - name: Test artifact integrity helper
+        working-directory: packages/core
+        run: bun test ../../.github/scripts/agencyai-runtime-artifact.test.mjs
+
+      - name: Install frozen dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test runtime-download boundary
+        working-directory: packages/core
+        run: |
+          bun test test/npm.test.ts \
+            --test-name-pattern "runtime downloads are disabled|fails before creating a package cache|fails before creating node_modules|fails before deleting the package lock|runtime-download network boundary"
+          bun typecheck
+
+      - name: Build macOS arm64 runtime
+        run: bun packages/opencode/script/build.ts --single --skip-embed-web-ui --skip-install
+
+      - name: Verify and ad-hoc sign binary
+        run: |
+          set -euo pipefail
+          test -x "$RUNTIME_BINARY"
+          test "$("$RUNTIME_BINARY" --version)" = "$OPENCODE_VERSION"
+          file "$RUNTIME_BINARY" | grep -q "arm64"
+          codesign --force --sign - "$RUNTIME_BINARY"
+          codesign --verify --strict --verbose=2 "$RUNTIME_BINARY"
+
+      - name: Smoke authenticated local health endpoint
+        env:
+          OPENCODE_SERVER_USERNAME: agencyai-ci
+          OPENCODE_SERVER_PASSWORD: agencyai-ci-runtime-only
+        run: |
+          set -euo pipefail
+          SMOKE_ROOT="$(mktemp -d "$RUNNER_TEMP/agencyai-runtime-smoke.XXXXXX")"
+          export HOME="$SMOKE_ROOT/home"
+          export XDG_CACHE_HOME="$SMOKE_ROOT/cache"
+          export XDG_CONFIG_HOME="$SMOKE_ROOT/config"
+          export XDG_DATA_HOME="$SMOKE_ROOT/data"
+          export XDG_STATE_HOME="$SMOKE_ROOT/state"
+          mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+          PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+          HEALTH="$SMOKE_ROOT/health.json"
+          "$RUNTIME_BINARY" serve --hostname 127.0.0.1 --port "$PORT" >"$SMOKE_ROOT/server.log" 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          attempt=0
+          until curl --fail --silent --show-error \
+            --user "$OPENCODE_SERVER_USERNAME:$OPENCODE_SERVER_PASSWORD" \
+            "http://127.0.0.1:$PORT/global/health" >"$HEALTH"; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 30 ]; then
+              cat "$SMOKE_ROOT/server.log"
+              exit 1
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              cat "$SMOKE_ROOT/server.log"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          test -s "$HEALTH"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            "http://127.0.0.1:$PORT/global/health")" = "401"
+          jq --exit-status --arg version "$OPENCODE_VERSION" \
+            'type == "object" and keys == ["healthy", "version"] and .healthy == true and .version == $version' \
+            "$HEALTH"
+
+      - name: Stage deterministic artifact directory
+        run: |
+          bun .github/scripts/agencyai-runtime-artifact.mjs stage \
+            --source-root "$GITHUB_WORKSPACE" \
+            --binary "$RUNTIME_BINARY" \
+            --artifact-dir "$RUNTIME_ARTIFACT_DIR"
+
+      - name: Generate binary SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          file: ${{ env.RUNTIME_BINARY }}
+          format: spdx-json
+          output-file: ${{ env.RUNTIME_ARTIFACT_DIR }}/opencode-darwin-arm64.spdx.json
+          artifact-name: opencode-darwin-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.49.0
+
+      - name: Generate binary CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          file: ${{ env.RUNTIME_BINARY }}
+          format: cyclonedx-json
+          output-file: ${{ env.RUNTIME_ARTIFACT_DIR }}/opencode-darwin-arm64.cdx.json
+          artifact-name: opencode-darwin-arm64.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.49.0
+
+      - name: Generate build-source CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: ${{ env.RUNTIME_ARTIFACT_DIR }}/opencode-build-source.cdx.json
+          artifact-name: opencode-build-source.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          syft-version: v1.49.0
+
+      - name: Finalize and self-check downloadable artifact
+        run: |
+          set -euo pipefail
+          bun .github/scripts/agencyai-runtime-artifact.mjs finalize \
+            --source-root "$GITHUB_WORKSPACE" \
+            --binary "$RUNTIME_BINARY" \
+            --artifact-dir "$RUNTIME_ARTIFACT_DIR"
+          (
+            cd "$RUNTIME_ARTIFACT_DIR"
+            shasum -a 256 --check SHA256SUMS
+          )
+          bun .github/scripts/agencyai-runtime-artifact.mjs verify \
+            --artifact-dir "$RUNTIME_ARTIFACT_DIR"
+          bun .github/scripts/agencyai-runtime-artifact.mjs roundtrip \
+            --artifact-dir "$RUNTIME_ARTIFACT_DIR"
+
+      - name: Upload private workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agencyai-opencode-${{ env.OPENCODE_VERSION }}-darwin-arm64
+          retention-days: 90
+          if-no-files-found: error
+          path: ${{ env.RUNTIME_ARTIFACT_DIR }}/
