@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   ARCHIVE,
+  FORK_TAG,
   GHOSTTY_WEB_COMMIT,
   REVIEWED_PATCH_COMMITS,
   TARGET,
@@ -72,6 +73,7 @@ function fixtureArtifact() {
       commit: UPSTREAM_COMMIT,
     },
     fork: {
+      tag: FORK_TAG,
       commit: "a".repeat(40),
       patchCommits: [...REVIEWED_PATCH_COMMITS, "b".repeat(40)],
     },

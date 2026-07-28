@@ -22,9 +22,11 @@ export const VERSION = "1.17.11"
 export const TARGET = "aarch64-apple-darwin"
 export const UPSTREAM_TAG = `v${VERSION}`
 export const UPSTREAM_COMMIT = "67aec2212010d67775c35e696d8b8b54902eb338"
+export const FORK_TAG = "product-opencode-v1.17.11-p1"
 export const REVIEWED_PATCH_COMMITS = [
   "14c9607366e56d9c0c0f34c5575c7e9045b24c2b",
   "2a117b609748bc9bda24f74bdaea24600eeba676",
+  "dd1c3809ac23b91ec2fbdebc47c18cc45d79ad03",
 ]
 export const GHOSTTY_WEB_COMMIT = "20bd3613f59dfc0f088a9aec498db2fa1a08b768"
 export const ARCHIVE = "opencode-darwin-arm64.zip"
@@ -122,6 +124,11 @@ export function verifySource(sourceRoot) {
   const head = git(sourceRoot, ["rev-parse", "HEAD"])
   const tagCommit = git(sourceRoot, ["rev-parse", `${UPSTREAM_TAG}^{commit}`])
   invariant(tagCommit === UPSTREAM_COMMIT, `${UPSTREAM_TAG} moved: expected ${UPSTREAM_COMMIT}, got ${tagCommit}`)
+  const forkTagCommit = git(sourceRoot, ["rev-parse", `${FORK_TAG}^{commit}`])
+  invariant(
+    forkTagCommit === head,
+    `${FORK_TAG} must identify the exact reviewed fork HEAD: expected ${head}, got ${forkTagCommit}`,
+  )
 
   const mergeBase = git(sourceRoot, ["merge-base", UPSTREAM_COMMIT, head])
   invariant(
@@ -295,6 +302,7 @@ export function finalizeArtifact({ sourceRoot, binary, artifactDir }) {
     },
     fork: {
       repository: `${serverUrl}/${repository}`,
+      tag: FORK_TAG,
       commit: head,
       patchCommits: patches,
     },
@@ -394,6 +402,7 @@ export function verifyArtifact(artifactDir) {
   invariant(provenance.upstream?.tag === UPSTREAM_TAG, `Provenance tag must be ${UPSTREAM_TAG}`)
   invariant(provenance.upstream?.commit === UPSTREAM_COMMIT, "Unexpected upstream commit")
   fullSha(provenance.fork?.commit, "Provenance fork commit")
+  invariant(provenance.fork?.tag === FORK_TAG, `Provenance fork tag must be ${FORK_TAG}`)
   invariant(
     REVIEWED_PATCH_COMMITS.every((commit, index) => provenance.fork?.patchCommits?.[index] === commit),
     "Provenance patch queue does not begin with the reviewed AgencyAI commits",
