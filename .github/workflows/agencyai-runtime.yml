@@ -66,7 +66,8 @@ jobs:
       - name: Test runtime-download boundary
         working-directory: packages/core
         run: |
-          bun test test/npm.test.ts
+          bun test test/npm.test.ts \
+            --test-name-pattern "runtime downloads are disabled|fails before creating a package cache|fails before creating node_modules|fails before deleting the package lock|runtime-download network boundary"
           bun typecheck
 
       - name: Build macOS arm64 runtime

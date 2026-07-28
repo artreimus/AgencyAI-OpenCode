@@ -22,7 +22,7 @@ export const VERSION = "1.17.11"
 export const TARGET = "aarch64-apple-darwin"
 export const UPSTREAM_TAG = `v${VERSION}`
 export const UPSTREAM_COMMIT = "67aec2212010d67775c35e696d8b8b54902eb338"
-export const FORK_TAG = "product-opencode-v1.17.11-p1"
+export const FORK_TAG = "product-opencode-v1.17.11-p2"
 export const REVIEWED_PATCH_COMMITS = [
   "14c9607366e56d9c0c0f34c5575c7e9045b24c2b",
   "2a117b609748bc9bda24f74bdaea24600eeba676",
