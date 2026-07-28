@@ -33,6 +33,22 @@ export const ARCHIVE = "opencode-darwin-arm64.zip"
 export const CHECKSUMS = "SHA256SUMS"
 export const WORKFLOW_FILE = ".github/workflows/agencyai-runtime.yml"
 export const SOURCE_DATE_EPOCH = 315532800
+export const EXPECTED_RUNTIME_ENVIRONMENT = Object.freeze({
+  OPENCODE_CHANNEL: "latest",
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
+  OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
+  OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
+  OPENCODE_DISABLE_MODELS_FETCH: "1",
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  OPENCODE_DISABLE_REMOTE_CONFIG: "1",
+  OPENCODE_DISABLE_REMOTE_INSTRUCTIONS: "1",
+  OPENCODE_DISABLE_REMOTE_SKILLS: "1",
+  OPENCODE_DISABLE_RUNTIME_DOWNLOADS: "1",
+  OPENCODE_DISABLE_SHARE: "1",
+  OPENCODE_ENABLE_EXA: "0",
+  OPENCODE_TRUSTED_PLUGIN_PATHS: "[]",
+})
 
 export const ARTIFACT_FILES = [
   "AGENCYAI_FORK_NOTICE.md",
@@ -242,19 +258,12 @@ function toolOutput(commandName, args) {
 }
 
 function environmentFlags() {
-  const names = [
-    "OPENCODE_CHANNEL",
-    "OPENCODE_DISABLE_AUTOUPDATE",
-    "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
-    "OPENCODE_DISABLE_DEFAULT_PLUGINS",
-    "OPENCODE_DISABLE_EXTERNAL_SKILLS",
-    "OPENCODE_DISABLE_MODELS_FETCH",
-    "OPENCODE_DISABLE_PROJECT_CONFIG",
-    "OPENCODE_DISABLE_RUNTIME_DOWNLOADS",
-    "OPENCODE_DISABLE_SHARE",
-    "OPENCODE_ENABLE_EXA",
-  ]
-  return Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]))
+  return Object.fromEntries(
+    Object.keys(EXPECTED_RUNTIME_ENVIRONMENT).map((name) => [
+      name,
+      process.env[name] ?? null,
+    ]),
+  )
 }
 
 export function writeChecksumManifest(artifactDir) {
@@ -422,6 +431,10 @@ export function verifyArtifact(artifactDir) {
   invariant(
     provenance.build?.command === "bun packages/opencode/script/build.ts --single --skip-embed-web-ui --skip-install",
     "Unexpected provenance build command",
+  )
+  invariant(
+    JSON.stringify(provenance.build?.environment) === JSON.stringify(EXPECTED_RUNTIME_ENVIRONMENT),
+    "Provenance runtime environment does not match the reviewed local-only boundary",
   )
 
   invariant(

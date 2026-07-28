@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   ARCHIVE,
+  EXPECTED_RUNTIME_ENVIRONMENT,
   FORK_TAG,
   GHOSTTY_WEB_COMMIT,
   REVIEWED_PATCH_COMMITS,
@@ -80,6 +81,7 @@ function fixtureArtifact() {
     workflow: { file: WORKFLOW_FILE, sha256: sha("workflow") },
     build: {
       command: "bun packages/opencode/script/build.ts --single --skip-embed-web-ui --skip-install",
+      environment: EXPECTED_RUNTIME_ENVIRONMENT,
       archive: { file: ARCHIVE, sha256: hashFile(join(artifact, ARCHIVE)) },
       binary: { sha256: hashFile(binary) },
     },
