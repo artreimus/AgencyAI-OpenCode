@@ -62,13 +62,17 @@ export function experimentalWebSocketsEnabled(input: { enabled: boolean; channel
 }
 
 // Built-in plugins that are directly imported (not installed from npm)
+function codexAuthPlugin(flags: RuntimeFlags.Info): PluginInstance {
+  return (input) =>
+    CodexAuthPlugin(input, {
+      experimentalWebSockets: experimentalWebSocketsEnabled({ enabled: flags.experimentalWebSockets }),
+    })
+}
+
 function internalPlugins(flags: RuntimeFlags.Info): PluginInstance[] {
   return [
     // Temporary rollout: pre-release builds use WebSockets by default; releases require explicit opt-in.
-    (input) =>
-      CodexAuthPlugin(input, {
-        experimentalWebSockets: experimentalWebSocketsEnabled({ enabled: flags.experimentalWebSockets }),
-      }),
+    codexAuthPlugin(flags),
     CopilotAuthPlugin,
     GitlabAuthPlugin,
     PoeAuthPlugin,
@@ -79,6 +83,12 @@ function internalPlugins(flags: RuntimeFlags.Info): PluginInstance[] {
     SnowflakeCortexAuthPlugin,
     XaiAuthPlugin,
   ]
+}
+
+function selectedInternalPlugins(flags: RuntimeFlags.Info): PluginInstance[] {
+  if (!flags.disableDefaultPlugins) return internalPlugins(flags)
+  if (flags.enableOpenAIOAuth) return [codexAuthPlugin(flags)]
+  return []
 }
 
 function isServerPlugin(value: unknown): value is PluginInstance {
@@ -163,7 +173,7 @@ export const layer = Layer.effect(
           $: typeof Bun === "undefined" ? undefined : Bun.$,
         }
 
-        for (const plugin of flags.disableDefaultPlugins ? [] : internalPlugins(flags)) {
+        for (const plugin of selectedInternalPlugins(flags)) {
           const init = yield* Effect.tryPromise({
             try: () => plugin(input),
             catch: errorMessage,

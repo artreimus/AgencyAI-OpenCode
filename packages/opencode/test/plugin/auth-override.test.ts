@@ -17,13 +17,13 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 
 const it = testEffect(Layer.mergeAll(CrossSpawnSpawner.defaultLayer, FSUtil.defaultLayer))
 
-function layer(directory: string, plugins: string[]) {
+function layer(directory: string, plugins: string[], flags: Partial<RuntimeFlags.Info> = {}) {
   return ProviderAuth.layer.pipe(
     Layer.provide(Auth.defaultLayer),
     Layer.provide(
       Plugin.layer.pipe(
         Layer.provide(EventV2Bridge.defaultLayer),
-        Layer.provide(RuntimeFlags.layer()),
+        Layer.provide(RuntimeFlags.layer(flags)),
         Layer.provide(
           TestConfig.layer({
             get: () =>
@@ -44,6 +44,69 @@ function layer(directory: string, plugins: string[]) {
 }
 
 describe("plugin.auth-override", () => {
+  it.instance(
+    "loads only OpenAI auth when default plugins are disabled and OpenAI OAuth is enabled",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* TestInstance
+        const methods = yield* ProviderAuth.use.methods().pipe(
+          Effect.provide(
+            layer(tmp.directory, [], {
+              disableDefaultPlugins: true,
+              enableOpenAIOAuth: true,
+            }),
+          ),
+        )
+
+        expect(Object.keys(methods)).toEqual(["openai"])
+        expect(methods[ProviderV2.ID.make("openai")]).toEqual([
+          { type: "oauth", label: "ChatGPT Pro/Plus (browser)" },
+          { type: "oauth", label: "ChatGPT Pro/Plus (headless)" },
+          { type: "api", label: "Manually enter API Key" },
+        ])
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "loads no built-in auth when both default plugins and OpenAI OAuth are disabled",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* TestInstance
+        const methods = yield* ProviderAuth.use.methods().pipe(
+          Effect.provide(
+            layer(tmp.directory, [], {
+              disableDefaultPlugins: true,
+              enableOpenAIOAuth: false,
+            }),
+          ),
+        )
+
+        expect(methods).toEqual({})
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "does not duplicate OpenAI auth when default plugins are enabled",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* TestInstance
+        const methods = yield* ProviderAuth.use.methods().pipe(
+          Effect.provide(
+            layer(tmp.directory, [], {
+              disableDefaultPlugins: false,
+              enableOpenAIOAuth: true,
+            }),
+          ),
+        )
+        const openai = methods[ProviderV2.ID.make("openai")]
+
+        expect(openai.filter((method) => method.label === "ChatGPT Pro/Plus (browser)")).toHaveLength(1)
+      }),
+    { git: true },
+  )
+
   it.instance(
     "user plugin overrides built-in github-copilot auth",
     () =>
