@@ -20,6 +20,7 @@ env:
   OPENCODE_DISABLE_AUTOUPDATE: "1"
   OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1"
   OPENCODE_DISABLE_DEFAULT_PLUGINS: "1"
+  OPENCODE_ENABLE_OPENAI_OAUTH: "1"
   OPENCODE_DISABLE_EXTERNAL_SKILLS: "1"
   OPENCODE_DISABLE_MODELS_FETCH: "1"
   OPENCODE_DISABLE_PROJECT_CONFIG: "1"
@@ -128,6 +129,22 @@ jobs:
           jq --exit-status --arg version "$OPENCODE_VERSION" \
             'type == "object" and keys == ["healthy", "version"] and .healthy == true and .version == $version' \
             "$HEALTH"
+
+          WORKSPACE="$SMOKE_ROOT/workspace"
+          AUTH_METHODS="$SMOKE_ROOT/provider-auth.json"
+          mkdir -p "$WORKSPACE"
+          curl --fail --silent --show-error \
+            --user "$OPENCODE_SERVER_USERNAME:$OPENCODE_SERVER_PASSWORD" \
+            --header "x-opencode-directory: $WORKSPACE" \
+            "http://127.0.0.1:$PORT/provider/auth" >"$AUTH_METHODS"
+          jq --exit-status '
+            type == "object"
+            and keys == ["openai"]
+            and ([.openai[] | select(.type == "oauth") | .label] | sort)
+              == ["ChatGPT Pro/Plus (browser)", "ChatGPT Pro/Plus (headless)"]
+            and [.openai[] | select(.type == "api") | .label]
+              == ["Manually enter API Key"]
+          ' "$AUTH_METHODS"
 
       - name: Stage deterministic artifact directory
         run: |

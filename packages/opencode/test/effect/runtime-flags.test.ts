@@ -24,6 +24,7 @@ describe("RuntimeFlags", () => {
           fromConfig({
             OPENCODE_PURE: "true",
             OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+            OPENCODE_ENABLE_OPENAI_OAUTH: "true",
             OPENCODE_AUTO_SHARE: "true",
             OPENCODE_DISABLE_EMBEDDED_WEB_UI: "true",
             OPENCODE_DISABLE_EXTERNAL_SKILLS: "true",
@@ -43,6 +44,7 @@ describe("RuntimeFlags", () => {
       expect(flags.pure).toBe(true)
       expect(flags.autoShare).toBe(true)
       expect(flags.disableDefaultPlugins).toBe(true)
+      expect(flags.enableOpenAIOAuth).toBe(true)
       expect(flags.disableEmbeddedWebUi).toBe(true)
       expect(flags.disableExternalSkills).toBe(true)
       expect(flags.disableRemoteInstructions).toBe(true)
@@ -102,6 +104,18 @@ describe("RuntimeFlags", () => {
     }),
   )
 
+  it.effect("enables OpenAI OAuth via its dedicated flag only", () =>
+    Effect.gen(function* () {
+      const defaultFlags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
+      const explicit = yield* readFlags.pipe(Effect.provide(fromConfig({ OPENCODE_ENABLE_OPENAI_OAUTH: "true" })))
+      const umbrella = yield* readFlags.pipe(Effect.provide(fromConfig({ OPENCODE_EXPERIMENTAL: "true" })))
+
+      expect(defaultFlags.enableOpenAIOAuth).toBe(false)
+      expect(explicit.enableOpenAIOAuth).toBe(true)
+      expect(umbrella.enableOpenAIOAuth).toBe(false)
+    }),
+  )
+
   it.effect("layer accepts partial test overrides and fills defaults from Config definitions", () =>
     Effect.gen(function* () {
       const flags = yield* readFlags.pipe(
@@ -111,6 +125,7 @@ describe("RuntimeFlags", () => {
       expect(flags.pure).toBe(false)
       expect(flags.autoShare).toBe(false)
       expect(flags.disableDefaultPlugins).toBe(true)
+      expect(flags.enableOpenAIOAuth).toBe(false)
       expect(flags.disableEmbeddedWebUi).toBe(false)
       expect(flags.disableExternalSkills).toBe(false)
       expect(flags.disableRemoteInstructions).toBe(false)

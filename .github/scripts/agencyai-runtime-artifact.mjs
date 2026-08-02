@@ -22,7 +22,7 @@ export const VERSION = "1.17.11"
 export const TARGET = "aarch64-apple-darwin"
 export const UPSTREAM_TAG = `v${VERSION}`
 export const UPSTREAM_COMMIT = "67aec2212010d67775c35e696d8b8b54902eb338"
-export const FORK_TAG = "product-opencode-v1.17.11-p3"
+export const FORK_TAG = "product-opencode-v1.17.11-p4"
 export const REVIEWED_PATCH_COMMITS = [
   "14c9607366e56d9c0c0f34c5575c7e9045b24c2b",
   "2a117b609748bc9bda24f74bdaea24600eeba676",
@@ -44,6 +44,7 @@ export const EXPECTED_RUNTIME_ENVIRONMENT = Object.freeze({
   OPENCODE_DISABLE_AUTOUPDATE: "1",
   OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
   OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
+  OPENCODE_ENABLE_OPENAI_OAUTH: "1",
   OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1",
   OPENCODE_DISABLE_PROJECT_CONFIG: "1",
@@ -77,6 +78,10 @@ const ALLOWED_POST_REVIEW_PATHS = new Set([
   MODELS_DEV_SNAPSHOT_METADATA_FILE,
   "AGENCYAI_FORK_NOTICE.md",
   "packages/core/test/npm.test.ts",
+  "packages/opencode/src/effect/runtime-flags.ts",
+  "packages/opencode/src/plugin/index.ts",
+  "packages/opencode/test/effect/runtime-flags.test.ts",
+  "packages/opencode/test/plugin/auth-override.test.ts",
   "packages/app/package.json",
   "bun.lock",
 ])
